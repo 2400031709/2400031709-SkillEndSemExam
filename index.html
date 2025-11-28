@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Student Notes App — CRUD</title>
+  <style>
+    :root{--bg:#0f172a;--card:#0b1220;--accent:#7c3aed;--muted:#94a3b8;--glass: rgba(255,255,255,0.03)}
+    *{box-sizing:border-box;font-family:Inter,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+    body{margin:0;background:linear-gradient(180deg,#071033 0%, #071f3a 100%);color:#e6eef8;min-height:100vh;padding:28px}
+    .app{max-width:980px;margin:0 auto}
+    header{display:flex;gap:16px;align-items:center;margin-bottom:18px}
+    header h1{margin:0;font-size:20px}
+    .toolbar{display:flex;gap:8px;align-items:center;margin-left:auto}
+    .btn{background:var(--accent);border:none;color:white;padding:8px 12px;border-radius:10px;cursor:pointer}
+    .btn.ghost{background:transparent;border:1px solid rgba(255,255,255,0.06)}
+    .panel{background:var(--card);padding:16px;border-radius:12px;box-shadow:0 6px 20px rgba(2,6,23,0.6)}
+
+    form.grid{display:grid;grid-template-columns:1fr 200px;gap:10px}
+    label{display:block;margin-bottom:6px;color:var(--muted);font-size:13px}
+    input[type=text], textarea, select{width:100%;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:var(--glass);color:inherit}
+    textarea{min-height:120px;resize:vertical}
+    .notes{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;margin-top:14px}
+    .note{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));padding:12px;border-radius:10px;min-height:120px;display:flex;flex-direction:column;gap:8px}
+    .note h3{margin:0;font-size:16px}
+    .note p{margin:0;color:var(--muted);font-size:13px}
+    .meta{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted)}
+    .note .actions{display:flex;gap:8px}
+    .small{font-size:12px;padding:6px 8px;border-radius:8px}
+    footer{margin-top:18px;color:var(--muted);font-size:13px}
+
+    .row{display:flex;gap:8px;align-items:center}
+    input[type=search]{padding:8px;border-radius:10px;border:1px solid rgba(255,255,255,0.03);background:transparent;color:inherit}
+
+    /* modal */
+    .modal-backdrop{position:fixed;inset:0;background:rgba(2,6,23,0.6);display:none;align-items:center;justify-content:center}
+    .modal{background:var(--card);padding:16px;border-radius:12px;width:640px;max-width:95%}
+    .modal.show{display:flex}
+    @media (max-width:640px){form.grid{grid-template-columns:1fr} .toolbar{flex-wrap:wrap} .note{min-height:140px}}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div>
+        <h1>Student Notes — CRUD (Local)</h1>
+        <div style="color:var(--muted);font-size:13px">Create, Read, Update & Delete notes — stored in your browser</div>
+      </div>
+
+      <div class="toolbar">
+        <input id="search" type="search" placeholder="Search notes..." />
+        <select id="filter-subject">
+          <option value="">All subjects</option>
+        </select>
+        <button class="btn" id="newNoteBtn">+ New Note</button>
+        <button class="btn ghost" id="exportBtn">Export JSON</button>
+        <button class="btn ghost" id="importBtn">Import</button>
+        <input id="importFile" type="file" accept="application/json" style="display:none" />
+      </div>
+    </header>
+
+    <section class="panel">
+      <form id="quickForm" class="grid" onsubmit="return false">
+        <div>
+          <label for="title">Title</label>
+          <input id="title" type="text" placeholder="e.g. Lecture 12 — Pointers" />
+        </div>
+        <div>
+          <label for="subject">Subject</label>
+          <input id="subject" type="text" placeholder="e.g. Data Structures" />
+        </div>
+
+        <div style="grid-column:1 / -1">
+          <label for="content">Content</label>
+          <textarea id="content" placeholder="Write your note here..."></textarea>
+        </div>
+
+        <div style="grid-column:1 / -1;text-align:right">
+          <button class="btn" id="saveBtn">Save Note</button>
+        </div>
+      </form>
+
+      <div id="notesContainer" class="notes" aria-live="polite"></div>
+      <footer>Notes are saved locally in your browser (localStorage). Export to backup or import a JSON file to restore.</footer>
+    </section>
+
+    <!-- Edit Modal -->
+    <div id="modal" class="modal-backdrop">
+      <div class="modal">
+        <h3>Edit Note</h3>
+        <form id="editForm" onsubmit="return false">
+          <div style="margin-top:8px">
+            <label for="eTitle">Title</label>
+            <input id="eTitle" type="text" />
+          </div>
+          <div style="margin-top:8px">
+            <label for="eSubject">Subject</label>
+            <input id="eSubject" type="text" />
+          </div>
+          <div style="margin-top:8px">
+            <label for="eContent">Content</label>
+            <textarea id="eContent"></textarea>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+            <button class="btn ghost" id="closeModal">Cancel</button>
+            <button class="btn" id="updateBtn">Update</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Simple Student Notes App using localStorage
+    const STORAGE_KEY = 'student_notes_v1';
+
+    // Helpers
+    const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+    const qs = sel => document.querySelector(sel);
+
+    // Elements
+    const titleEl = qs('#title');
+    const subjectEl = qs('#subject');
+    const contentEl = qs('#content');
+    const saveBtn = qs('#saveBtn');
+    const notesContainer = qs('#notesContainer');
+    const searchEl = qs('#search');
+    const filterSubjectEl = qs('#filter-subject');
+    const newNoteBtn = qs('#newNoteBtn');
+    const exportBtn = qs('#exportBtn');
+    const importBtn = qs('#importBtn');
+    const importFile = qs('#importFile');
+
+    const modalBackdrop = qs('#modal');
+    const eTitle = qs('#eTitle');
+    const eSubject = qs('#eSubject');
+    const eContent = qs('#eContent');
+    const closeModal = qs('#closeModal');
+    const updateBtn = qs('#updateBtn');
+
+    let notes = [];
+    let editingId = null;
+
+    // Load from storage
+    function loadNotes(){
+      try{
+        const raw = localStorage.getItem(STORAGE_KEY);
+        notes = raw ? JSON.parse(raw) : [];
+      }catch(e){
+        console.error('Failed to parse notes', e);
+        notes = [];
+      }
+    }
+
+    function saveNotes(){
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
+    }
+
+    function addNote({title,subject,content}){
+      const note = {id: uid(), title: title||'Untitled', subject: subject||'General', content: content||'', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()};
+      notes.unshift(note);
+      saveNotes();
+      render();
+    }
+
+    function updateNote(id, data){
+      const i = notes.findIndex(n=>n.id===id);
+      if(i===-1) return;
+      notes[i] = {...notes[i], ...data, updatedAt: new Date().toISOString()};
+      saveNotes();
+      render();
+    }
+
+    function deleteNote(id){
+      notes = notes.filter(n=>n.id!==id);
+      saveNotes();
+      render();
+    }
+
+    function formatDate(iso){
+      const d = new Date(iso);
+      return d.toLocaleString();
+    }
+
+    function buildSubjects(){
+      const set = new Set(notes.map(n=>n.subject||'General'));
+      filterSubjectEl.innerHTML = '<option value="">All subjects</option>' + Array.from(set).map(s=>`<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+    }
+
+    function escapeHtml(s){return String(s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));}
+
+    function render(){
+      buildSubjects();
+      const q = (searchEl.value||'').toLowerCase().trim();
+      const subjFilter = filterSubjectEl.value;
+      const filtered = notes.filter(n=>{
+        if(subjFilter && n.subject!==subjFilter) return false;
+        if(!q) return true;
+        return (n.title||'').toLowerCase().includes(q) || (n.subject||'').toLowerCase().includes(q) || (n.content||'').toLowerCase().includes(q);
+      });
+
+      if(filtered.length===0){
+        notesContainer.innerHTML = '<div style="color:var(--muted);grid-column:1/-1">No notes yet — create one!</div>';
+        return;
+      }
+
+      notesContainer.innerHTML = filtered.map(n=>`
+        <div class="note" data-id="${n.id}">
+          <div style="display:flex;justify-content:space-between;align-items:start">
+            <div>
+              <h3>${escapeHtml(n.title)}</h3>
+              <div style="color:var(--muted);font-size:13px">${escapeHtml(n.subject)}</div>
+            </div>
+            <div class="actions">
+              <button class="small" data-action="edit">Edit</button>
+              <button class="small" data-action="delete">Delete</button>
+            </div>
+          </div>
+          <p>${escapeHtml(n.content).slice(0,300).replace(/\n/g,'<br>')}</p>
+          <div class="meta">
+            <div>Updated: ${formatDate(n.updatedAt)}</div>
+            <div style="opacity:0.9">ID: ${n.id.slice(-6)}</div>
+          </div>
+        </div>
+      `).join('');
+
+      // Attach action listeners
+      notesContainer.querySelectorAll('.note').forEach(card=>{
+        const id = card.dataset.id;
+        card.querySelectorAll('[data-action]').forEach(btn=>{
+          btn.onclick = ()=>{
+            const action = btn.dataset.action;
+            if(action==='edit') openEdit(id);
+            if(action==='delete'){
+              if(confirm('Delete this note?')) deleteNote(id);
+            }
+          }
+        })
+      })
+    }
+
+    // Create
+    saveBtn.addEventListener('click', ()=>{
+      const t = titleEl.value.trim();
+      const s = subjectEl.value.trim();
+      const c = contentEl.value.trim();
+      if(!t && !c){ alert('Please enter a title or content for the note.'); return; }
+      addNote({title:t,subject:s,content:c});
+      titleEl.value=''; subjectEl.value=''; contentEl.value='';
+    });
+
+    // Edit flow
+    function openEdit(id){
+      const n = notes.find(x=>x.id===id); if(!n) return;
+      editingId = id;
+      eTitle.value = n.title; eSubject.value = n.subject; eContent.value = n.content;
+      modalBackdrop.style.display = 'flex';
+    }
+    closeModal.addEventListener('click', ()=>{ modalBackdrop.style.display='none'; editingId=null; });
+    modalBackdrop.addEventListener('click', (e)=>{ if(e.target===modalBackdrop){ modalBackdrop.style.display='none'; editingId=null }});
+    updateBtn.addEventListener('click', ()=>{
+      if(!editingId) return;
+      const t = eTitle.value.trim(); const s = eSubject.value.trim(); const c = eContent.value.trim();
+      updateNote(editingId, {title:t, subject:s, content:c});
+      modalBackdrop.style.display='none'; editingId=null;
+    });
+
+    // Search & filter
+    searchEl.addEventListener('input', render);
+    filterSubjectEl.addEventListener('change', render);
+
+    // New note button: focus the title field
+    newNoteBtn.addEventListener('click', ()=>{ titleEl.focus(); window.scrollTo({top:0,behavior:'smooth'}) });
+
+    // Export & import
+    exportBtn.addEventListener('click', ()=>{
+      const dataStr = JSON.stringify(notes, null, 2);
+      const blob = new Blob([dataStr], {type:'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'student-notes.json'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    });
+
+    importBtn.addEventListener('click', ()=> importFile.click());
+    importFile.addEventListener('change', async (ev)=>{
+      const f = ev.target.files && ev.target.files[0]; if(!f) return;
+      try{
+        const txt = await f.text();
+        const imported = JSON.parse(txt);
+        if(!Array.isArray(imported)) throw new Error('Invalid format');
+        // Basic merge: keep existing and add new ones (avoid id collisions)
+        const existingIds = new Set(notes.map(n=>n.id));
+        const toAdd = imported.filter(i=>!existingIds.has(i.id)).map(i=>({
+          id: i.id || uid(),
+          title: i.title || 'Untitled',
+          subject: i.subject || 'General',
+          content: i.content || '',
+          createdAt: i.createdAt || new Date().toISOString(),
+          updatedAt: i.updatedAt || new Date().toISOString()
+        }));
+        notes = [...toAdd, ...notes];
+        saveNotes(); render();
+        alert('Import successful — added ' + toAdd.length + ' notes.');
+      }catch(err){ alert('Failed to import: ' + err.message); }
+      importFile.value='';
+    });
+
+    // Initialize
+    loadNotes(); render();
+
+    // Convenience: seed example on empty
+    if(notes.length===0){
+      addNote({title:'Welcome — How to use', subject:'General', content:'This is your local student notes app. Use the form above to create notes. You can edit, delete, search, export and import JSON backups.'});
+    }
+  </script>
+</body>
+</html>
